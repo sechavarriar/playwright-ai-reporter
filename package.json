@@ -4,19 +4,22 @@
   "description": "Playwright reporter that uses AI to automatically analyze test failures and suggest fixes",
   "scripts": {
     "test": "playwright test",
+    "test:unit": "playwright test --project=unit",
+    "demo": "playwright test -c playwright.demo.config.ts",
     "test:headed": "playwright test --headed",
     "test:ui": "playwright test --ui",
+    "typecheck": "tsc --noEmit",
     "report": "playwright show-report"
   },
   "devDependencies": {
-    "@playwright/test": "^1.49.0",
-    "@types/node": "^22.19.17",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^24.19.5",
     "typescript": "^5.7.0"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.36.3",
+    "@anthropic-ai/sdk": "^1.23.0",
     "dotenv": "^16.4.7",
-    "groq-sdk": "^0.8.0",
-    "openai": "^4.77.0"
+    "groq-sdk": "^1.6.0",
+    "openai": "^7.80.0"
   }
 }
