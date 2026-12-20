@@ -2,7 +2,6 @@ import { defineConfig, devices } from '@playwright/test';
 import 'dotenv/config';
 
 export default defineConfig({
-  testDir: './tests',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
@@ -23,9 +22,7 @@ export default defineConfig({
   },
 
   projects: [
-    {
-      name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
-    },
+    { name: 'unit', testDir: './tests/unit' },
+    { name: 'chromium', testDir: './tests/saucedemo', use: { ...devices['Desktop Chrome'] } },
   ],
 });

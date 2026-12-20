@@ -1,185 +1,113 @@
-# playwright-ai-reporter
+# Playwright AI reporter
 
-Playwright reporter that uses AI to automatically analyze test failures and suggest fixes. Built with TypeScript. Uses **Groq (free, no credit card)** by default, and supports Claude and OpenAI as alternatives.
+[![Playwright Tests](https://github.com/sechavarriar/playwright-ai-reporter/actions/workflows/playwright.yml/badge.svg)](https://github.com/sechavarriar/playwright-ai-reporter/actions/workflows/playwright.yml)
 
----
+**When a test fails, an AI reads the evidence and explains why, before anyone opens the logs.**
 
-## What this does
+It is a custom reporter for Playwright, with a small suite of tests for an online shop to try it on. It works with Groq (free plan), Claude or OpenAI.
 
-When a Playwright test fails, the AI reporter kicks in automatically:
+### [See a real diagnosis](docs/example-diagnosis.md) · [Contact me on LinkedIn](https://www.linkedin.com/in/sechavarriar/)
 
-```
-❌ Login › locked out user sees lock message
+<table>
+<tr>
+<td width="50%">
 
-🔍 Analyzing failure: "locked out user sees lock message"
+**What the test saw**
 
----
-## ❌ locked out user sees lock message
+<img src="docs/images/failed-page.png" alt="The checkout page with the last name in the first name field and the message: Error: Last Name is required">
 
-1. **Root cause**
-   The selector `[data-test="error"]` matched but the assertion
-   expected different text than what Sauce Demo returned.
+</td>
+<td>
 
-2. **Fix**
-   ```typescript
-   await expect(loginPage.errorMessage).toContainText(
-     'Epic sadface: Sorry, this user has been locked out.'
-   );
-   ```
+**What Playwright says**
 
-3. **Prevention**
-   Always assert the exact error string shown in the UI, not a partial guess.
+`locator('[data-test="finish"]')` expected: visible. Element not found.
 
-📄 Diagnosis saved → test-results/ai-diagnosis.md
-```
+**What the AI says**
 
----
+> After clicking **Continue**, the checkout form shows the validation alert *"Error: Last Name is required"*, so the **Finish** button never appears.
+>
+> **App**: the test filled the field successfully, but the page still reports the field as empty.
 
-## Quick start
+*Shortened from [the full answer](docs/example-diagnosis.md).*
+
+</td>
+</tr>
+</table>
+
+## How it works
+
+![A Playwright test fails after its last retry, the reporter collects the error, the page and the steps, an AI model writes a diagnosis for the terminal and the CI, and a QA engineer decides what to fix](docs/images/how-it-works.svg)
+
+The AI receives the error, the content of the page, the source of the test and the list of actions that it really did. The AI only explains: it never changes a test, and its instructions forbid suggesting a new expected value just to turn a test green.
+
+## How good is it?
+
+I ran it several times on failures with a known cause, with `openai/gpt-oss-120b`:
+
+| Failure | Right verdict (app or test) |
+|---|---|
+| A bug in the app | 6 of 8 |
+| A wrong expected value in the test | 3 of 3 |
+| A wrong selector in the test | 1 of 8 |
+
+With a wrong selector, it usually says that the app is missing the attribute. It is a small sample, enough for one conclusion: **the diagnosis is a good starting point and a person has to confirm it.**
+
+Sending the actions, each one marked as done or failed, made the difference. Without them, the AI blamed the test for the bug in the app, because it could not know that the test had typed in the right field.
+
+## What this project shows
+
+- **AI used with judgment.** Its answers are measured, and its limits are written down.
+- **Built for real runs.** It skips retries and expected failures, includes timeouts, and analyzes at most 10 failures, one at a time, to stay within the free quota.
+- **Failures are never hidden.** If the AI service is down, the report says so and the test result stays the same.
+- **Tested.** 11 unit tests use a fake AI, and the CI also checks the real service with a test that fails on purpose. I added that check after finding that the previous model had been retired while the tests kept passing.
+
+**Built with:** Playwright · TypeScript · Groq, Claude and OpenAI APIs · GitHub Actions
+
+## Run it
+
+You need Node.js 24 and a key from [Groq](https://console.groq.com), [Claude](https://platform.claude.com) or [OpenAI](https://platform.openai.com).
 
 ```bash
-# 1. Clone and install
-git clone https://github.com/your-username/playwright-ai-reporter
+git clone https://github.com/sechavarriar/playwright-ai-reporter
 cd playwright-ai-reporter
-npm install
+npm ci
 npx playwright install chromium
-
-# 2. Add your free Groq API key (https://console.groq.com)
-cp .env.example .env
-# Edit .env and set GROQ_API_KEY=your_key_here
-
-# 3. Run the tests
-npm test
+cp .env.example .env   # add your key here
+npm run demo           # one test that fails on purpose, and its diagnosis
 ```
 
-> No credit card required. Groq's free tier is enough for all analyses.
+| Command | Runs |
+|---|---|
+| `npm test` | The shop tests and the unit tests |
+| `npm run test:unit` | Only the unit tests: no browser and no key |
+| `npm run demo` | A test that always fails, to see the AI at work |
+| `npm run typecheck` | The TypeScript compiler |
 
----
+| Setting in `.env` | Values |
+|---|---|
+| `AI_PROVIDER` | `groq` (default), `claude` or `openai` |
+| `AI_MODEL` | Optional: another model of that service |
 
-## How to switch AI provider
+Only Groq was tested with a real key. Claude and OpenAI use the same instructions and their official SDKs.
 
-Edit your `.env` file:
+## Use it in your project
 
-```bash
-# Use Groq (free, default)
-AI_PROVIDER=groq
-GROQ_API_KEY=your_groq_key
+Copy `reporters/` and `src/ai/`, install `dotenv` and the SDKs of the three services, and add the reporter to `playwright.config.ts`:
 
-# Use Claude (best quality)
-AI_PROVIDER=claude
-ANTHROPIC_API_KEY=your_anthropic_key
-
-# Use OpenAI
-AI_PROVIDER=openai
-OPENAI_API_KEY=your_openai_key
+```ts
+reporter: [['list'], ['./reporters/AIReporter.ts', { maxFailures: 10 }]],
 ```
 
-No code changes needed — the provider is swapped at runtime via environment variable.
-
----
-
-## AI provider comparison
-
-| Provider | Cost | Speed | Analysis Quality | Best for |
-|---|---|---|---|---|
-| Groq (Llama 3) | **Free** | Very fast | Good | Portfolio, small teams |
-| Claude Haiku | ~$0.001/analysis | Fast | Very good | Medium teams |
-| Claude Sonnet | ~$0.005/analysis | Medium | Excellent | Enterprise |
-| OpenAI GPT-4o-mini | ~$0.003/analysis | Fast | Very good | Enterprise alternative |
-
----
+**Before you do:** the error, the page content and the test source are sent to the AI service. What is typed in user, password and card fields is hidden in the list of actions, but not if it is written in the test or shown on the page. Use test data only.
 
 ## Project structure
 
 ```
-playwright-ai-reporter/
-├── src/ai/
-│   ├── AIProvider.interface.ts   # shared contract for all providers
-│   ├── GroqProvider.ts           # default, free
-│   ├── ClaudeProvider.ts         # best paid option
-│   ├── OpenAIProvider.ts         # popular alternative
-│   └── providerFactory.ts        # selects provider from AI_PROVIDER env var
-├── reporters/
-│   └── AIReporter.ts             # custom Playwright reporter
-├── tests/saucedemo/
-│   ├── login.spec.ts
-│   ├── cart.spec.ts
-│   └── checkout.spec.ts
-├── pages/                        # Page Object Models
-│   ├── LoginPage.ts
-│   ├── CartPage.ts
-│   └── CheckoutPage.ts
-├── fixtures/
-│   └── index.ts                  # shared Playwright fixtures
-├── .github/workflows/
-│   └── playwright.yml            # GitHub Actions CI
-├── .env.example
-└── playwright.config.ts
+reporters/         The reporter, and the evidence it sends to the AI
+src/ai/            One class per AI service, and the instructions they share
+tests/unit/        Tests of the reporter, with a fake AI
+tests/saucedemo/   Login, cart and checkout of the Sauce Demo shop
+pages/, fixtures/  Page Objects and shared setup
+demo/              The test that fails on purpose
 ```
-
----
-
-## Best practices applied
-
-- **Page Object Model (POM)** — selectors and actions live in `pages/`, tests stay clean
-- **Fixtures** — shared `authenticatedPage` fixture avoids login boilerplate in every test
-- **Data-driven tests** — login tests cover happy path, invalid credentials, and locked user
-- **Meaningful assertions** — tests assert on visible text, not just navigation URLs
-- **Custom reporter** — implements Playwright's `Reporter` interface, hooks into `onTestEnd`
-- **Environment variables** — `.env.example` documents all keys; real keys never committed
-- **Interchangeable AI** — `AIProvider` interface lets you swap providers without touching tests
-
----
-
-## Running in CI with GitHub Actions
-
-The workflow runs automatically on every push to `main` and on pull requests.
-
-### 1. Add your API key as a repository secret
-
-```
-Settings → Secrets and variables → Actions → New repository secret
-Name:  GROQ_API_KEY
-Value: your_key_here
-```
-
-> Get your free key at [console.groq.com](https://console.groq.com) — no credit card required.
-
-### 2. Run the pipeline manually
-
-Go to your repo on GitHub:
-
-```
-Actions → Playwright Tests → Run workflow → Run workflow
-```
-
-### 3. Switch AI provider in CI
-
-The pipeline reads `AI_PROVIDER` from a **repository variable** (not a secret). To change it:
-
-```
-Settings → Secrets and variables → Actions → Variables → New repository variable
-Name:  AI_PROVIDER
-Value: groq | claude | openai
-```
-
-Then add the matching API key as a secret:
-
-| `AI_PROVIDER` | Secret required |
-|---|---|
-| `groq` (default) | `GROQ_API_KEY` |
-| `claude` | `ANTHROPIC_API_KEY` |
-| `openai` | `OPENAI_API_KEY` |
-
-If `AI_PROVIDER` is not set, the pipeline defaults to `groq`.
-
----
-
-### What the workflow does
-
-1. Installs dependencies and Chromium
-2. Runs all Playwright tests with the AI reporter active
-3. Uploads the HTML report as an artifact (always)
-4. Uploads `ai-diagnosis.md` as an artifact (only when there are failures)
-
-> `ai-diagnosis.md` won't appear as an artifact if all tests pass — that's expected.

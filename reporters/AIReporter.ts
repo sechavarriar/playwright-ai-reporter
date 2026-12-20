@@ -1,103 +1,68 @@
 import fs from 'fs';
 import path from 'path';
-import {
-  Reporter,
-  TestCase,
-  TestResult,
-  FullConfig,
-  FullResult,
-} from '@playwright/test/reporter';
+import { Reporter, TestCase, TestResult } from '@playwright/test/reporter';
 import 'dotenv/config';
-import { createProvider } from '../src/ai/providerFactory';
+import { AIProvider } from '../src/ai/AIProvider.interface';
+import { createProvider, providerName } from '../src/ai/providerFactory';
+import { buildErrorContext } from './errorContext';
 
-const OUTPUT_DIR = 'test-results';
-const DIAGNOSIS_FILE = path.join(OUTPUT_DIR, 'ai-diagnosis.md');
+type Options = {
+  outputFile?: string;
+  // When many tests fail at once the cause is usually the same, so only the first ones are analyzed
+  maxFailures?: number;
+  // Replaces the AI service, for the unit tests
+  provider?: AIProvider;
+};
 
 export default class AIReporter implements Reporter {
-  private provider: ReturnType<typeof createProvider> | null = null;
-  private providerName = (process.env.AI_PROVIDER ?? 'groq').toUpperCase();
-  private pending: Promise<string | null>[] = [];
+  private outputFile: string;
+  private maxFailures: number;
+  private provider?: AIProvider;
+  private failures: { title: string; context: string }[] = [];
 
-  onBegin(_config: FullConfig): void {
-    fs.mkdirSync(OUTPUT_DIR, { recursive: true });
-    console.log(`\n🤖 AI Reporter active — provider: ${this.providerName}\n`);
+  constructor(options: Options = {}) {
+    this.outputFile = options.outputFile ?? path.join('test-results', 'ai-diagnosis.md');
+    this.maxFailures = options.maxFailures ?? 10;
+    this.provider = options.provider;
   }
 
-  // Synchronous: just queues the analysis promise, no await
+  // Playwright does not wait here, so the failure is only kept; it is analyzed in onEnd
   onTestEnd(test: TestCase, result: TestResult): void {
-    if (result.status !== 'failed') return;
-    this.pending.push(this.analyzeFailure(test, result));
+    const failed = result.status === 'failed' || result.status === 'timedOut';
+    const expected = result.status === test.expectedStatus;
+    const willRetry = result.retry < test.retries;
+    if (!failed || expected || willRetry) return;
+
+    this.failures.push({ title: test.title, context: buildErrorContext(result) });
   }
 
-  // Awaits all pending analyses before writing the file
-  async onEnd(_result: FullResult): Promise<void> {
-    const results = await Promise.all(this.pending);
-    const diagnoses = results.filter((d): d is string => d !== null);
+  async onEnd(): Promise<void> {
+    if (this.failures.length === 0) return;
 
-    if (diagnoses.length === 0) return;
+    const analyzed = this.failures.slice(0, this.maxFailures);
+    console.log(`\n🤖 Analyzing ${analyzed.length} of ${this.failures.length} failure(s) with ${providerName()}...\n`);
 
-    const content = [
-      `# AI Diagnosis Report`,
-      `> Provider: ${this.providerName}`,
-      `> Generated: ${new Date().toISOString()}`,
-      '',
-      ...diagnoses,
-    ].join('\n');
+    const lines = ['# AI diagnosis', ''];
+    // One at a time: the free plans limit the tokens per minute
+    for (const { title, context } of analyzed) lines.push(`## ❌ ${title}`, '', await this.analyze(context), '');
+    const skipped = this.failures.length - analyzed.length;
+    if (skipped > 0) lines.push(`${skipped} more failure(s) were not analyzed.`, '');
 
-    fs.writeFileSync(DIAGNOSIS_FILE, content, 'utf-8');
-    console.log(`\n📄 Diagnosis saved → ${DIAGNOSIS_FILE}\n`);
+    const report = lines.join('\n');
+    fs.mkdirSync(path.dirname(this.outputFile), { recursive: true });
+    fs.writeFileSync(this.outputFile, report, 'utf-8');
+    console.log(`${report}\n📄 Saved in ${this.outputFile}\n`);
   }
 
-  private async analyzeFailure(test: TestCase, result: TestResult): Promise<string | null> {
-    console.log(`\n🔍 Analyzing failure: "${test.title}"`);
-
+  // A problem with the AI never hides the test failure or stops the run, but it is written in the report
+  private async analyze(context: string): Promise<string> {
     try {
-      const errorContext = readErrorContext(result);
-      if (!this.provider) this.provider = createProvider();
-
-      const diagnosis = await this.provider.analyze(errorContext);
-      const section = formatSection(test.title, diagnosis);
-
-      console.log(section);
-      return section;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`  ⚠️  AI analysis failed: ${msg}`);
-      return null;
+      this.provider ??= createProvider();
+      return await this.provider.analyze(context);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // The services put the account id in some messages, and this report can be public
+      return `⚠️ The AI could not analyze this failure: ${message.replace(/\borg[-_]\w+/g, 'org_***')}`;
     }
   }
-}
-
-function readErrorContext(result: TestResult): string {
-  // Playwright generates error-context.md in the test output dir.
-  // The screenshot attachment path lets us locate that directory.
-  const screenshot = result.attachments.find(
-    (a) => a.name === 'screenshot' && a.path
-  );
-
-  if (screenshot?.path) {
-    const errorContextPath = path.join(path.dirname(screenshot.path), 'error-context.md');
-    if (fs.existsSync(errorContextPath)) {
-      return fs.readFileSync(errorContextPath, 'utf-8');
-    }
-  }
-
-  // Fallback for when screenshot is not available
-  const error = result.error;
-  return [
-    '# Instructions',
-    '- Following Playwright test failed.',
-    '- Explain why, be concise, respect Playwright best practices.',
-    '- Provide a snippet of code with the fix, if possible.',
-    '',
-    '# Error details',
-    '```',
-    error?.message ?? 'Unknown error',
-    error?.stack ?? '',
-    '```',
-  ].join('\n');
-}
-
-function formatSection(title: string, diagnosis: string): string {
-  return [`---`, `## ❌ ${title}`, '', diagnosis, ''].join('\n');
 }

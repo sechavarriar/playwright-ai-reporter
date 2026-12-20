@@ -1,25 +1,21 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { AIProvider } from './AIProvider.interface';
-
-const MODEL = 'claude-haiku-4-5-20251001';
+import { INSTRUCTIONS, MAX_RETRIES, MAX_TOKENS, modelOr, required } from './prompt';
 
 export class ClaudeProvider implements AIProvider {
-  private client: Anthropic;
-
-  constructor() {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) throw new Error('ANTHROPIC_API_KEY is not set');
-    this.client = new Anthropic({ apiKey });
-  }
+  private client = new Anthropic({ apiKey: required('ANTHROPIC_API_KEY'), maxRetries: MAX_RETRIES });
 
   async analyze(errorContext: string): Promise<string> {
     const response = await this.client.messages.create({
-      model: MODEL,
-      max_tokens: 800,
+      model: modelOr('claude-haiku-5-5'),
+      max_tokens: MAX_TOKENS,
+      system: INSTRUCTIONS,
       messages: [{ role: 'user', content: errorContext }],
     });
 
-    const block = response.content[0];
-    return block.type === 'text' ? block.text : 'No analysis returned.';
+    // The answer can come after a thinking block, so the text is found by its type
+    const text = response.content.find((block) => block.type === 'text');
+    if (!text?.text) throw new Error(`Claude returned no text (stop reason: ${response.stop_reason})`);
+    return text.text;
   }
 }

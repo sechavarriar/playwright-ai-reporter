@@ -10,6 +10,7 @@ dist/
 
 # Playwright
 test-results/
+demo-results/
 playwright-report/
 blob-report/
 *.zip
@@ -22,3 +23,6 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+
+# Claude Code personal settings
+.claude/settings.local.json

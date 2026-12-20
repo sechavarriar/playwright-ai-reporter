@@ -3,16 +3,21 @@ import { GroqProvider } from './GroqProvider';
 import { ClaudeProvider } from './ClaudeProvider';
 import { OpenAIProvider } from './OpenAIProvider';
 
+export function providerName(): string {
+  return (process.env.AI_PROVIDER || 'groq').toLowerCase();
+}
+
 export function createProvider(): AIProvider {
-  const name = (process.env.AI_PROVIDER ?? 'groq').toLowerCase();
+  const name = providerName();
 
   switch (name) {
+    case 'groq':
+      return new GroqProvider();
     case 'claude':
       return new ClaudeProvider();
     case 'openai':
       return new OpenAIProvider();
-    case 'groq':
     default:
-      return new GroqProvider();
+      throw new Error(`Unknown AI_PROVIDER "${name}": use groq, claude or openai`);
   }
 }
