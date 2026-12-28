@@ -14,11 +14,11 @@
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "@types/node": "^24.19.5",
-    "typescript": "^5.7.0"
+    "typescript": "^7.0.2"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",
-    "dotenv": "^16.4.7",
+    "dotenv": "^18.0.10",
     "groq-sdk": "^1.6.0",
     "openai": "^7.80.0"
   }
